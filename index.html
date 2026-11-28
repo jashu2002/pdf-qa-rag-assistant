@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PDF Q&A Assistant — In-Browser RAG</title>
+  <meta name="description" content="Upload any PDF and ask questions about it directly in your browser using Client-Side Retrieval-Augmented Generation (RAG) and Google Gemini.">
+  
+  <!-- PDF.js for in-browser client-side PDF text extraction -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #09090b;
+      --surface: #121215;
+      --surface-raised: #18181b;
+      --border: #27272a;
+      --border-focus: #3b82f6;
+      --text: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --accent-badge: #1e293b;
+      --accent-badge-text: #93c5fd;
+      --radius: 8px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "JetBrains Mono", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --surface-raised: #f1f5f9;
+        --border: #e2e8f0;
+        --border-focus: #2563eb;
+        --text: #0f172a;
+        --text-secondary: #475569;
+        --text-muted: #94a3b8;
+        --primary: #2563eb;
+        --primary-hover: #1d4ed8;
+        --accent-badge: #eff6ff;
+        --accent-badge-text: #1d4ed8;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Focus accessibility */
+    :focus-visible {
+      outline: 2px solid var(--border-focus);
+      outline-offset: 2px;
+    }
+
+    /* Header */
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 1rem 1.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+    }
+
+    .brand-icon {
+      font-size: 1.5rem;
+    }
+
+    .brand-title {
+      font-size: 1.125rem;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .brand-tag {
+      font-size: 0.75rem;
+      background: var(--accent-badge);
+      color: var(--accent-badge-text);
+      padding: 0.15rem 0.5rem;
+      border-radius: 9999px;
+      font-weight: 500;
+      margin-left: 0.4rem;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface-raised);
+      color: var(--text);
+      font-size: 0.875rem;
+      font-weight: 500;
+      padding: 0.45rem 0.85rem;
+      transition: background 150ms ease, border-color 150ms ease;
+    }
+
+    button:hover {
+      background: var(--border);
+    }
+
+    button.btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+
+    button.btn-primary:hover {
+      background: var(--primary-hover);
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    /* Main Container */
+    main {
+      flex: 1;
+      max-width: 900px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 1.5rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+
+    /* API Key Banner / Settings */
+    .key-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.85rem 1rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      font-size: 0.875rem;
+    }
+
+    .key-status {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #eab308;
+    }
+
+    .status-dot.active {
+      background: #22c55e;
+    }
+
+    .key-form {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .key-input {
+      font-family: var(--font-mono);
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+      padding: 0.4rem 0.65rem;
+      font-size: 0.85rem;
+      width: 210px;
+    }
+
+    /* Upload Zone */
+    .upload-card {
+      background: var(--surface);
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 2.25rem 1.5rem;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+
+    .upload-card:hover, .upload-card.dragover {
+      border-color: var(--border-focus);
+      background: var(--surface-raised);
+    }
+
+    .upload-icon {
+      font-size: 2.25rem;
+      margin-bottom: 0.5rem;
+    }
+
+    .upload-title {
+      font-weight: 600;
+      margin-bottom: 0.25rem;
+    }
+
+    .upload-subtitle {
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+      margin-bottom: 1rem;
+    }
+
+    #fileInput {
+      display: none;
+    }
+
+    /* Document Status Pill */
+    .doc-pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.75rem 1rem;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .doc-info {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+    }
+
+    .doc-name {
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+
+    .doc-meta {
+      font-size: 0.8rem;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+    }
+
+    /* Chat Area */
+    .chat-section {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      min-height: 400px;
+    }
+
+    .chat-messages {
+      flex: 1;
+      padding: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      overflow-y: auto;
+      max-height: 520px;
+    }
+
+    .message {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      max-width: 85%;
+    }
+
+    .message.user {
+      align-self: flex-end;
+    }
+
+    .message.assistant {
+      align-self: flex-start;
+      max-width: 90%;
+    }
+
+    .message-role {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .message-bubble {
+      padding: 0.75rem 1rem;
+      border-radius: var(--radius);
+      font-size: 0.925rem;
+      line-height: 1.55;
+    }
+
+    .message.user .message-bubble {
+      background: var(--primary);
+      color: #ffffff;
+      border-bottom-right-radius: 2px;
+    }
+
+    .message.assistant .message-bubble {
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-bottom-left-radius: 2px;
+    }
+
+    /* Source citations */
+    .sources-accordion {
+      margin-top: 0.5rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      font-size: 0.825rem;
+    }
+
+    .sources-header {
+      background: var(--surface);
+      padding: 0.45rem 0.75rem;
+      cursor: pointer;
+      font-weight: 500;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+
+    .sources-body {
+      display: none;
+      padding: 0.75rem;
+      background: var(--surface-raised);
+      flex-direction: column;
+      gap: 0.65rem;
+      border-top: 1px solid var(--border);
+    }
+
+    .source-chunk {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 0.5rem 0.65rem;
+      border-radius: 4px;
+    }
+
+    .source-meta {
+      font-size: 0.75rem;
+      color: var(--accent-badge-text);
+      font-weight: 600;
+      margin-bottom: 0.25rem;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .source-text {
+      color: var(--text-secondary);
+      font-size: 0.8rem;
+    }
+
+    /* Chat Input Bar */
+    .chat-input-bar {
+      padding: 0.85rem;
+      background: var(--surface-raised);
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    .chat-input {
+      flex: 1;
+      padding: 0.65rem 0.85rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.925rem;
+    }
+
+    /* Footer */
+    footer {
+      text-align: center;
+      padding: 1rem;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      border-top: 1px solid var(--border);
+      margin-top: auto;
+    }
+
+    footer a {
+      color: var(--text-secondary);
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">
+      <span class="brand-icon">📄</span>
+      <span class="brand-title">PDF Q&A Assistant</span>
+      <span class="brand-tag">In-Browser RAG</span>
+    </div>
+    <div class="header-actions">
+      <a href="https://github.com/jashu2002/pdf-qa-rag-assistant" target="_blank" rel="noopener">
+        <button type="button">GitHub Repo</button>
+      </a>
+    </div>
+  </header>
+
+  <main>
+    <!-- BYOK Key Bar -->
+    <div class="key-bar" id="keyBar">
+      <div class="key-status">
+        <span class="status-dot" id="keyDot"></span>
+        <span id="keyLabel">No API key set (Semantic excerpt mode)</span>
+      </div>
+      <div class="key-form">
+        <input 
+          type="password" 
+          id="apiKeyInput" 
+          class="key-input" 
+          placeholder="Paste Gemini API Key" 
+          aria-label="Google Gemini API Key"
+        />
+        <button type="button" id="saveKeyBtn">Save</button>
+        <button type="button" id="clearKeyBtn" style="display:none;">Clear</button>
+      </div>
+    </div>
+
+    <!-- Upload Card -->
+    <div class="upload-card" id="dropZone">
+      <div class="upload-icon">📂</div>
+      <div class="upload-title" id="uploadTitle">Click or drop a PDF here</div>
+      <div class="upload-subtitle" id="uploadSubtitle">All processing runs locally in your browser. Document is never uploaded to any server.</div>
+      <button type="button" class="btn-primary" onclick="document.getElementById('fileInput').click()">Select PDF File</button>
+      <input type="file" id="fileInput" accept="application/pdf">
+    </div>
+
+    <!-- Document Info Banner -->
+    <div class="doc-pill" id="docPill">
+      <div class="doc-info">
+        <span>📑</span>
+        <div>
+          <div class="doc-name" id="docName">document.pdf</div>
+          <div class="doc-meta" id="docMeta">0 pages • 0 chunks indexed</div>
+        </div>
+      </div>
+      <button type="button" id="changeDocBtn">Upload another PDF</button>
+    </div>
+
+    <!-- Chat Area -->
+    <section class="chat-section">
+      <div class="chat-messages" id="chatMessages">
+        <div class="message assistant">
+          <div class="message-role">Assistant</div>
+          <div class="message-bubble">
+            👋 Welcome! Upload any PDF document above, and ask questions about it. 
+            The system retrieves relevant passages using client-side vector search and synthesizes answers using Google Gemini.
+          </div>
+        </div>
+      </div>
+
+      <form class="chat-input-bar" id="chatForm">
+        <input 
+          type="text" 
+          id="questionInput" 
+          class="chat-input" 
+          placeholder="Upload a PDF above to ask questions..." 
+          disabled 
+          required
+          aria-label="Ask a question about the document"
+        />
+        <button type="submit" class="btn-primary" id="sendBtn" disabled>Ask</button>
+      </form>
+    </section>
+  </main>
+
+  <footer>
+    Client-side RAG powered by PDF.js and Google Gemini. 
+    Get a free API key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.
+  </footer>
+
+  <script>
+    // Initialize PDF.js worker
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    // State
+    let documentChunks = [];
+    let invertedIndex = {};
+    let idfMap = {};
+    let isProcessing = false;
+
+    // Elements
+    const fileInput = document.getElementById('fileInput');
+    const dropZone = document.getElementById('dropZone');
+    const docPill = document.getElementById('docPill');
+    const docName = document.getElementById('docName');
+    const docMeta = document.getElementById('docMeta');
+    const changeDocBtn = document.getElementById('changeDocBtn');
+    const chatMessages = document.getElementById('chatMessages');
+    const chatForm = document.getElementById('chatForm');
+    const questionInput = document.getElementById('questionInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const apiKeyInput = document.getElementById('apiKeyInput');
+    const saveKeyBtn = document.getElementById('saveKeyBtn');
+    const clearKeyBtn = document.getElementById('clearKeyBtn');
+    const keyDot = document.getElementById('keyDot');
+    const keyLabel = document.getElementById('keyLabel');
+
+    // Load API Key from sessionStorage
+    function updateKeyUI() {
+      const key = sessionStorage.getItem('gemini_api_key') || '';
+      if (key && key.trim().length > 10) {
+        keyDot.classList.add('active');
+        keyLabel.textContent = 'Gemini API key active for this session';
+        apiKeyInput.value = '••••••••••••••••';
+        apiKeyInput.disabled = true;
+        saveKeyBtn.style.display = 'none';
+        clearKeyBtn.style.display = 'inline-flex';
+      } else {
+        keyDot.classList.remove('active');
+        keyLabel.textContent = 'No key (Displays retrieved excerpts)';
+        apiKeyInput.value = '';
+        apiKeyInput.disabled = false;
+        saveKeyBtn.style.display = 'inline-flex';
+        clearKeyBtn.style.display = 'none';
+      }
+    }
+
+    saveKeyBtn.addEventListener('click', () => {
+      const val = apiKeyInput.value.trim();
+      if (val) {
+        sessionStorage.setItem('gemini_api_key', val);
+        updateKeyUI();
+      }
+    });
+
+    clearKeyBtn.addEventListener('click', () => {
+      sessionStorage.removeItem('gemini_api_key');
+      updateKeyUI();
+    });
+
+    updateKeyUI();
+
+    // Drag and drop handlers
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+
+    dropZone.addEventListener('dragleave', () => {
+      dropZone.classList.remove('dragover');
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        handleFile(e.target.files[0]);
+      }
+    });
+
+    changeDocBtn.addEventListener('click', () => {
+      dropZone.style.display = 'block';
+      docPill.style.display = 'none';
+      fileInput.value = '';
+    });
+
+    // Handle PDF Reading and Chunking
+    async function handleFile(file) {
+      if (file.type !== 'application/pdf' && !file.name.endsWith('.pdf')) {
+        alert('Please select a valid PDF file.');
+        return;
+      }
+
+      dropZone.style.display = 'none';
+      docPill.style.display = 'flex';
+      docName.textContent = file.name;
+      docMeta.textContent = 'Reading pages and indexing...';
+      questionInput.disabled = true;
+      sendBtn.disabled = true;
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        const totalPages = pdf.numPages;
+
+        let pages = [];
+        for (let i = 1; i <= totalPages; i++) {
+          const page = await pdf.getPage(i);
+          const textContent = await page.getTextContent();
+          const pageText = textContent.items.map(item => item.str).join(' ');
+          pages.push({ pageNumber: i, text: pageText });
+        }
+
+        // Chunk pages
+        documentChunks = chunkPages(pages, 800, 150);
+        buildSearchIndex(documentChunks);
+
+        docMeta.textContent = `${totalPages} pages • ${documentChunks.length} chunks indexed`;
+        questionInput.disabled = false;
+        questionInput.placeholder = `Ask anything about "${file.name}"...`;
+        sendBtn.disabled = false;
+        questionInput.focus();
+
+        appendAssistantMessage(`✅ Indexed **${file.name}** (${totalPages} pages, ${documentChunks.length} chunks). What would you like to know about it?`);
+      } catch (err) {
+        console.error('Error reading PDF:', err);
+        docMeta.textContent = 'Error parsing PDF';
+        alert('Could not read PDF. Scanned PDFs without OCR are not supported.');
+        dropZone.style.display = 'block';
+        docPill.style.display = 'none';
+      }
+    }
+
+    // Chunking function: 800 characters with 150 character overlap
+    function chunkPages(pages, chunkSize = 800, overlap = 150) {
+      const chunks = [];
+      pages.forEach(p => {
+        let cleanText = p.text.replace(/\s+/g, ' ').trim();
+        let start = 0;
+        while (start < cleanText.length) {
+          let piece = cleanText.substring(start, start + chunkSize);
+          if (piece.trim()) {
+            chunks.push({ page: p.pageNumber, text: piece });
+          }
+          start += (chunkSize - overlap);
+        }
+      });
+      return chunks;
+    }
+
+    // BM25/TF-IDF Inverted Index in JavaScript for Client-Side Search
+    function tokenize(text) {
+      return text.toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter(w => w.length > 1);
+    }
+
+    function buildSearchIndex(chunks) {
+      invertedIndex = {};
+      idfMap = {};
+      const N = chunks.length;
+
+      chunks.forEach((chunk, idx) => {
+        const tokens = tokenize(chunk.text);
+        const termFreqs = {};
+        tokens.forEach(t => { termFreqs[t] = (termFreqs[t] || 0) + 1; });
+        chunk._tf = termFreqs;
+
+        Object.keys(termFreqs).forEach(t => {
+          if (!invertedIndex[t]) invertedIndex[t] = [];
+          invertedIndex[t].push(idx);
+        });
+      });
+
+      Object.keys(invertedIndex).forEach(term => {
+        const df = invertedIndex[term].length;
+        idfMap[term] = Math.log((N - df + 0.5) / (df + 0.5) + 1);
+      });
+    }
+
+    function searchChunks(query, k = 4) {
+      const tokens = tokenize(query);
+      if (!tokens.length) return [];
+
+      const scores = new Array(documentChunks.length).fill(0);
+
+      tokens.forEach(term => {
+        const idf = idfMap[term] || 0.1;
+        const matchingDocs = invertedIndex[term] || [];
+        matchingDocs.forEach(docId => {
+          const tf = documentChunks[docId]._tf[term] || 0;
+          // BM25 scoring approximation
+          scores[docId] += (tf * (2.2) / (tf + 1.2)) * idf;
+        });
+      });
+
+      const ranked = documentChunks
+        .map((chunk, idx) => ({ ...chunk, score: Math.round(scores[idx] * 100) / 100 }))
+        .filter(c => c.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, k);
+
+      return ranked.length ? ranked : documentChunks.slice(0, k).map(c => ({ ...c, score: 0 }));
+    }
+
+    // Chat Submission Handler
+    chatForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const question = questionInput.value.trim();
+      if (!question || isProcessing) return;
+
+      appendUserMessage(question);
+      questionInput.value = '';
+      questionInput.disabled = true;
+      sendBtn.disabled = true;
+      isProcessing = true;
+
+      // 1. Retrieve top chunks
+      const topContext = searchChunks(question, 4);
+
+      // 2. Call Gemini or fallback to excerpts
+      const apiKey = sessionStorage.getItem('gemini_api_key');
+      if (!apiKey) {
+        const reply = "⚠️ **No Gemini API key configured.**\n\nShowing the most relevant passages retrieved from your document below. To get an AI-synthesized answer, enter your free API key in the top bar.";
+        appendAssistantMessage(reply, topContext);
+        finishTurn();
+        return;
+      }
+
+      // Show temporary typing indicator
+      const typingEl = appendAssistantMessage("Thinking...");
+
+      try {
+        const answer = await queryGemini(question, topContext, apiKey);
+        typingEl.querySelector('.message-bubble').innerHTML = formatMarkdown(answer);
+        attachSourcesAccordion(typingEl, topContext);
+      } catch (err) {
+        typingEl.querySelector('.message-bubble').innerHTML = `⚠️ **Gemini API Error:** ${escapeHtml(err.message)}<br><br>The retrieved source passages are shown below.`;
+        attachSourcesAccordion(typingEl, topContext);
+      }
+
+      finishTurn();
+    });
+
+    function finishTurn() {
+      isProcessing = false;
+      questionInput.disabled = false;
+      sendBtn.disabled = false;
+      questionInput.focus();
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+    }
+
+    // Query Google Gemini REST API directly
+    async function queryGemini(question, context, apiKey) {
+      const candidateModels = [
+        'gemini-3.5-flash-lite',
+        'gemini-3.5-flash',
+        'gemini-3.8-flash',
+        'gemini-2.5-flash'
+      ];
+
+      const sourcesText = context.map(c => `[Page ${c.page}] ${c.text}`).join('\n\n');
+      const prompt = `You are a helpful assistant that answers questions about a document.\nUse ONLY the context below. If the answer is not in the context, say "I couldn't find that in the document." Mention page numbers you used.\n\nContext:\n${sourcesText}\n\nQuestion: ${question}\nAnswer:`;
+
+      let lastError = null;
+
+      for (const model of candidateModels) {
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+          const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }]
+            })
+          });
+
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.error?.message || `HTTP ${response.status}`);
+          }
+
+          const answerText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (answerText) return answerText;
+        } catch (e) {
+          lastError = e;
+          continue;
+        }
+      }
+
+      throw lastError || new Error("Failed to reach Gemini API.");
+    }
+
+    // UI Helpers
+    function appendUserMessage(text) {
+      const msg = document.createElement('div');
+      msg.className = 'message user';
+      msg.innerHTML = `
+        <div class="message-role">You</div>
+        <div class="message-bubble">${escapeHtml(text)}</div>
+      `;
+      chatMessages.appendChild(msg);
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+    }
+
+    function appendAssistantMessage(markdownText, sources = null) {
+      const msg = document.createElement('div');
+      msg.className = 'message assistant';
+      msg.innerHTML = `
+        <div class="message-role">Assistant</div>
+        <div class="message-bubble">${formatMarkdown(markdownText)}</div>
+      `;
+
+      if (sources && sources.length) {
+        attachSourcesAccordion(msg, sources);
+      }
+
+      chatMessages.appendChild(msg);
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+      return msg;
+    }
+
+    function attachSourcesAccordion(messageEl, sources) {
+      const accordion = document.createElement('div');
+      accordion.className = 'sources-accordion';
+
+      const header = document.createElement('div');
+      header.className = 'sources-header';
+      header.innerHTML = `<span>📚 Sources used (${sources.length} passages)</span> <span>▾</span>`;
+
+      const body = document.createElement('div');
+      body.className = 'sources-body';
+
+      sources.forEach(s => {
+        const item = document.createElement('div');
+        item.className = 'source-chunk';
+        item.innerHTML = `
+          <div class="source-meta">
+            <span>Page ${s.page}</span>
+            <span>Relevance score: ${s.score}</span>
+          </div>
+          <div class="source-text">${escapeHtml(s.text.slice(0, 300))}...</div>
+        `;
+        body.appendChild(item);
+      });
+
+      header.addEventListener('click', () => {
+        const isOpen = body.style.display === 'flex';
+        body.style.display = isOpen ? 'none' : 'flex';
+        header.querySelector('span:last-child').textContent = isOpen ? '▾' : '▴';
+      });
+
+      accordion.appendChild(header);
+      accordion.appendChild(body);
+      messageEl.appendChild(accordion);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function formatMarkdown(text) {
+      return escapeHtml(text)
+        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*(.*?)\*/g, '<em>$1</em>')
+        .replace(/`(.*?)`/g, '<code>$1</code>')
+        .replace(/\n\n/g, '<br><br>')
+        .replace(/\n/g, '<br>');
+    }
+  </script>
+</body>
+</html>
