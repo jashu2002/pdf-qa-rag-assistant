@@ -1,5 +1,7 @@
 # PDF Q&A Assistant (RAG)
 
+> 🚀 **Live Demo:** [https://jashu2002.github.io/pdf-qa-rag-assistant/](https://jashu2002.github.io/pdf-qa-rag-assistant/)
+
 Upload any PDF and ask questions about it in a chat. The app finds the most relevant parts of the document and uses Google Gemini to answer **only from those parts**, with page numbers.
 
 This is a **Retrieval-Augmented Generation (RAG)** project.
